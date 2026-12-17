@@ -132,6 +132,7 @@ fun SimScreen(controller: SimController) {
             Button(onClick = { showEvents = true }) { Text("Avisos (${world.events.size})") }
             OutlinedButton(onClick = { confirmNew = true }) { Text("Novo mundo") }
             OutlinedButton(onClick = { controller.dryUpSoup() }) { Text("Secar o caldo") }
+            OutlinedButton(onClick = { controller.seedCreatures() }) { Text("Semear seres") }
         }
 
         Inspector(controller, world, f)

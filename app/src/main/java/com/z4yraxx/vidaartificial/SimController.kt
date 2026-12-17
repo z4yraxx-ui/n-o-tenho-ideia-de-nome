@@ -56,6 +56,12 @@ class SimController(private val file: File) {
         frame++
     }
 
+    fun seedCreatures() {
+        world.seedCreatures(20)
+        save()
+        frame++
+    }
+
     fun dryUpSoup() {
         world.dryUpSoup()
         save()

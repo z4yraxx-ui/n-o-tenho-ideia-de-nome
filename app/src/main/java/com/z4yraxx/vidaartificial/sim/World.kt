@@ -237,6 +237,18 @@ class World(val seed: Long) {
     }
 
     /** Experimento: tira todo o caldo do mapa de uma vez e desliga as fontes, para não voltar. */
+    /** Experimento: coloca seres com genes sorteados na água, sem esperar a vida surgir sozinha. */
+    fun seedCreatures(n: Int) {
+        repeat(n) {
+            if (creatures.size + newborns.size >= MAX_POP) return@repeat
+            val spot = randomWaterNear(W / 2, H / 2, max(W, H)) ?: return@repeat
+            addCreature(spot[0], spot[1], Genome.random(rng), 8f, 0)
+        }
+        creatures.addAll(newborns)
+        newborns.clear()
+        log("Seres semeados para experimento.")
+    }
+
     fun dryUpSoup() {
         for (i in 0 until W * H) {
             if (terrain[i] == Terrain.SOUP) terrain[i] = Terrain.WATER
