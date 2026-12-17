@@ -64,6 +64,7 @@ class SimController(private val file: File) {
 
     fun dryUpSoup() {
         world.dryUpSoup()
+        world.resetMeters()
         save()
         frame++
     }

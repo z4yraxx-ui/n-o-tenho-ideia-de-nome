@@ -92,6 +92,36 @@ class World(val seed: Long) {
     // fluxo de energia acumulado: [1] gasto, [2] ticks-ser vividos, [3] ganho com luz, [4] ganho com nutrientes
     val flow = DoubleArray(5)
 
+    /** Mortes: [0] por fome, [1] por velhice, [2] por fome à noite, [3] por fome longe do caldo. */
+    val deaths = IntArray(4)
+
+    /** Tick em que os medidores começaram a contar (muda quando o caldo é secado). */
+    var sinceTick = 0
+        private set
+
+    val sinceDay: Int get() = sinceTick / DAY_TICKS + 1
+    val livePhoto: Int get() = creatures.count { it.genome.g[Genome.PHOTO] > it.genome.g[Genome.ABSORB] }
+    val liveAbsorb: Int get() = creatures.count { it.genome.g[Genome.PHOTO] <= it.genome.g[Genome.ABSORB] }
+
+    /** Zera medidores, fluxos e mortes, para contar só o que acontece daqui pra frente. */
+    fun resetMeters() {
+        meters.fill(0.0)
+        flow.fill(0.0)
+        deaths.fill(0)
+        sinceTick = tick
+    }
+
+    private fun nearSoup(i: Int): Boolean {
+        val cx = i % W
+        val cy = i / W
+        for (y in max(0, cy - 2)..min(H - 1, cy + 2)) {
+            for (x in max(0, cx - 2)..min(W - 1, cx + 2)) {
+                if (terrain[y * W + x] == Terrain.SOUP) return true
+            }
+        }
+        return false
+    }
+
     /** Por ser, por dia (média): quanto vem da luz, dos nutrientes e quanto é gasto. */
     val lightGainPerDay: Float get() = perDay(3)
     val nutrGainPerDay: Float get() = perDay(4)
@@ -523,6 +553,13 @@ class World(val seed: Long) {
         val maxAge = 3000 + (3000f * size).toInt()
         if (e <= 0f || c.age > maxAge) {
             c.dead = true
+            if (c.age > maxAge && e > 0f) {
+                deaths[1]++
+            } else {
+                deaths[0]++
+                if (light <= 0.02f) deaths[2]++
+                if (!nearSoup(i)) deaths[3]++
+            }
             // o corpo volta para o ambiente como nutriente
             // decomposição: quase tudo que o ser acumulou volta ao ambiente como nutriente
             nutr[i] = min(1f, nutr[i] + cap * 0.3f)
@@ -601,6 +638,8 @@ class World(val seed: Long) {
         o.put("rock", rock.joinToString(","))
         o.put("meters", meters.joinToString(","))
         o.put("flow", flow.joinToString(","))
+        o.put("deaths", deaths.joinToString(","))
+        o.put("since", sinceTick)
 
         val cs = JSONArray()
         for (c in creatures) {
@@ -647,6 +686,11 @@ class World(val seed: Long) {
             }
             fill(w.nutr, o.getString("nutr"))
             fill(w.moist, o.getString("moist"))
+            if (o.has("deaths")) {
+                val dp = o.getString("deaths").split(",")
+                for (k in w.deaths.indices) w.deaths[k] = dp.getOrNull(k)?.toIntOrNull() ?: 0
+                w.sinceTick = o.optInt("since", 0)
+            }
             if (o.has("flow")) {
                 val fp = o.getString("flow").split(",")
                 for (k in w.flow.indices) w.flow[k] = fp.getOrNull(k)?.toDoubleOrNull() ?: 0.0
