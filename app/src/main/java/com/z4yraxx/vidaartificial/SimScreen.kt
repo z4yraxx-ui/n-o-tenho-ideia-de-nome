@@ -223,7 +223,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWorld(world: Wo
         }
     }
     for (c in world.creatures) {
-        val rad = cw * (0.28f + 0.22f * c.genome.g[Genome.SIZE])
+        val rad = cw * (0.28f + 0.22f * c.genome.g[Genome.SIZE]) * kotlin.math.sqrt(c.cells.toFloat())
         val center = Offset((c.x + 0.5f) * cw, (c.y + 0.5f) * ch)
         drawCircle(color = creatureColor(c), radius = rad, center = center)
         if (c.id == selectedId) {
@@ -274,7 +274,7 @@ private fun CreatureInfo(world: World, c: Creature) {
         ) {}
         Column {
             Text("Espécie ${c.speciesId} • criatura ${c.id}", style = MaterialTheme.typography.titleMedium)
-            Text("Idade: ${c.age} ticks")
+            Text("Idade: ${c.age} ticks • Células: ${c.cells}")
         }
     }
     Text("Energia (fome): ${c.energy.toInt()} / ${c.capacity.toInt()}")

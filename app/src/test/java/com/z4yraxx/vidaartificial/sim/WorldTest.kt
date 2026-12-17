@@ -18,6 +18,7 @@ class WorldTest {
             var firstLife = -1
             var maxPop = 0
             var maxPhoto = 0f
+            var maxCells = 1
             var onLand = false
             val sb = StringBuilder()
             val total = 60000
@@ -28,12 +29,13 @@ class WorldTest {
                 maxPop = maxOf(maxPop, w.population)
                 for (c in w.creatures) {
                     maxPhoto = maxOf(maxPhoto, c.genome.g[Genome.PHOTO])
+                    maxCells = maxOf(maxCells, c.cells)
                     if (w.terrain[c.y * W + c.x] == Terrain.LAND) onLand = true
                     assertTrue("energia inválida", !c.energy.isNaN())
                 }
                 if (t % (total / 6) == 0) sb.append(" t$t:pop=${w.population},sp=${w.speciesAlive}")
             }
-            println("SIMRESULT seed=$seed firstLife=$firstLife maxPop=$maxPop established=${w.speciesEstablished} maxPhoto=%.2f onLand=$onLand$sb".format(maxPhoto))
+            println("SIMRESULT seed=$seed firstLife=$firstLife maxPop=$maxPop established=${w.speciesEstablished} maxPhoto=%.2f maxCells=$maxCells onLand=$onLand$sb".format(maxPhoto))
             w.events.takeLast(4).forEach { println("SIMRESULT     [${it.tick}] ${it.text}") }
         }
     }

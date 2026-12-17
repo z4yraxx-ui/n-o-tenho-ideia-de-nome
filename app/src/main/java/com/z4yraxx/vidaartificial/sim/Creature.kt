@@ -11,8 +11,11 @@ class Creature(
 ) {
     var dead = false
 
+    /** Quantas células formam o corpo. 1 = criatura de uma célula só. */
+    var cells = 1
+
     /** Quanta energia o corpo consegue guardar. */
-    val capacity: Float get() = 10f + 20f * genome.g[Genome.SIZE]
+    val capacity: Float get() = (10f + 20f * genome.g[Genome.SIZE]) * cells
 }
 
 class SpeciesInfo(

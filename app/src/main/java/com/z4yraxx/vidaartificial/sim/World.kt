@@ -13,6 +13,7 @@ const val W = 64
 const val H = 40
 const val DAY_TICKS = 400
 const val MAX_POP = 50
+const val MAX_CELLS = 8
 
 object Terrain {
     const val SOUP = 0   // caldo quente, rico em ingredientes
@@ -256,8 +257,8 @@ class World(val seed: Long) {
         var e = c.energy
 
         // ganhos
-        e += gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN
-        val take = min(nutr[i], gn[Genome.ABSORB] * 0.12f)
+        e += gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN * c.cells
+        val take = min(nutr[i], gn[Genome.ABSORB] * 0.12f * c.cells)
         nutr[i] -= take
         e += take * Rules.ENERGY_PER_NUTRIENT
 
@@ -269,7 +270,7 @@ class World(val seed: Long) {
         if (terrain[i] == Terrain.LAND) {
             cost += (1f - moist[i]) * (1f - gn[Genome.DRY]) * 0.25f
         }
-        e -= cost
+        e -= cost * c.cells
 
         // movimento
         if (rng.nextFloat() < gn[Genome.SPEED] * 0.5f) {
@@ -300,15 +301,26 @@ class World(val seed: Long) {
             }
         }
 
-        // reprodução
+        // reprodução: ou a célula se separa, ou o grupo cresce uma célula
         val cap = c.capacity
         val threshold = cap * (0.5f + 0.45f * gn[Genome.REPRO])
-        if (e >= threshold && creatures.size + newborns.size < MAX_POP) {
-            val half = e * 0.5f
-            e = half
-            val cx = (c.x + rng.nextInt(3) - 1).coerceIn(0, W - 1)
-            val cy = (c.y + rng.nextInt(3) - 1).coerceIn(0, H - 1)
-            addCreature(cx, cy, c.genome.mutated(rng), half, c.speciesId)
+        if (e >= threshold) {
+            if (c.cells < MAX_CELLS && rng.nextFloat() < gn[Genome.CLUSTER]) {
+                c.cells++
+                e *= 0.5f
+                if (c.cells == 2 && milestones.add("colony")) {
+                    log("Surgiu o primeiro grupo de células (espécie ${c.speciesId}).")
+                }
+                if (c.cells == MAX_CELLS && milestones.add("bigcolony")) {
+                    log("Um ser chegou a $MAX_CELLS células presas umas às outras.")
+                }
+            } else if (creatures.size + newborns.size < MAX_POP) {
+                val half = e * 0.5f
+                e = half
+                val cx = (c.x + rng.nextInt(3) - 1).coerceIn(0, W - 1)
+                val cy = (c.y + rng.nextInt(3) - 1).coerceIn(0, H - 1)
+                addCreature(cx, cy, c.genome.mutated(rng), half, c.speciesId)
+            }
         }
 
         // morte
@@ -393,6 +405,7 @@ class World(val seed: Long) {
             j.put("id", c.id); j.put("x", c.x); j.put("y", c.y)
             j.put("e", c.energy.toDouble()); j.put("age", c.age); j.put("sp", c.speciesId)
             j.put("g", c.genome.encode())
+            j.put("cells", c.cells)
             cs.put(j)
         }
         o.put("creatures", cs)
@@ -441,7 +454,7 @@ class World(val seed: Long) {
                         j.getInt("id"), j.getInt("x"), j.getInt("y"),
                         Genome.decode(j.getString("g")), j.getDouble("e").toFloat(),
                         j.getInt("age"), j.getInt("sp")
-                    )
+                    ).also { it.cells = j.optInt("cells", 1) }
                 )
             }
             val ss = o.getJSONArray("species")

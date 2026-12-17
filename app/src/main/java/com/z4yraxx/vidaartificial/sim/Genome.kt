@@ -39,7 +39,8 @@ class Genome(val g: FloatArray) {
         const val TOL = 6
         const val DRY = 7
         const val REPRO = 8
-        const val N = 9
+        const val CLUSTER = 9
+        const val N = 10
 
         const val MUTATION_CHANCE = 0.2f
 
@@ -52,7 +53,8 @@ class Genome(val g: FloatArray) {
             "Temperatura ideal",
             "Tolerância térmica",
             "Proteção contra ressecamento",
-            "Limiar de reprodução"
+            "Limiar de reprodução",
+            "Tendência a ficar em grupo"
         )
 
         /** A primeira célula não é projetada: cada gene sai sorteado. */
