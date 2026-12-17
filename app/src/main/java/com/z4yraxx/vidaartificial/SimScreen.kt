@@ -177,6 +177,9 @@ private fun StatsBar(world: World, frame: Int) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Dia ${world.day} ($phase) • luz ${(light * 100).toInt()}%", style = MaterialTheme.typography.titleMedium)
             Text("Criaturas: ${world.population}/$MAX_POP • Espécies vivas: ${world.speciesAlive} • Já estabelecidas: ${world.speciesEstablished}")
+            Text("Dia: média ${"%.1f".format(world.dayPopAvg)} seres, energia ${"%.0f".format(world.dayEnAvg)} • " +
+                "Noite: média ${"%.1f".format(world.nightPopAvg)} seres, energia ${"%.0f".format(world.nightEnAvg)}",
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -290,6 +293,14 @@ private fun CreatureInfo(world: World, c: Creature) {
     Text("Cor (da célula fundadora): verde = fotossíntese (${pct(c.genome.g[Genome.PHOTO])}), " +
         "vermelho = calor (${pct(c.genome.g[Genome.THERMAL])}), " +
         "azul = proteção contra ressecamento (${pct(c.genome.g[Genome.DRY])}).")
+
+    Text("Genes da célula fundadora", style = MaterialTheme.typography.titleSmall)
+    for (k in 0 until Genome.N) {
+        val v = c.genome.g[k]
+        val extra = if (k == Genome.THERMAL) " (${(v * 80).toInt()} °C)" else ""
+        Text("${Genome.NAMES[k]}: ${pct(v)}$extra", style = MaterialTheme.typography.bodySmall)
+        LinearProgressIndicator(progress = { v }, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 /** Resumo curto do que uma célula faz, sem listar todos os genes. */

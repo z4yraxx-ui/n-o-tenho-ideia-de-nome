@@ -87,6 +87,29 @@ class World(val seed: Long) {
 
     val vents = ArrayList<Vent>()
 
+    // medidores: média de população e de energia por criatura, separados em dia e noite
+    private var dayPopSum = 0.0
+    private var dayEnSum = 0.0
+    private var dayN = 0
+    private var nightPopSum = 0.0
+    private var nightEnSum = 0.0
+    private var nightN = 0
+
+    val dayPopAvg: Float get() = if (dayN == 0) 0f else (dayPopSum / dayN).toFloat()
+    val dayEnAvg: Float get() = if (dayN == 0) 0f else (dayEnSum / dayN).toFloat()
+    val nightPopAvg: Float get() = if (nightN == 0) 0f else (nightPopSum / nightN).toFloat()
+    val nightEnAvg: Float get() = if (nightN == 0) 0f else (nightEnSum / nightN).toFloat()
+
+    private fun recordPhase(light: Float) {
+        val pop = creatures.size.toDouble()
+        val en = if (creatures.isEmpty()) 0.0 else creatures.sumOf { it.energy.toDouble() } / pop
+        if (light > 0.02f) {
+            dayPopSum += pop; dayEnSum += en; dayN++
+        } else {
+            nightPopSum += pop; nightEnSum += en; nightN++
+        }
+    }
+
     init {
         generateTerrain()
     }
@@ -480,6 +503,7 @@ class World(val seed: Long) {
             lifeAlive = false
             log("Todas as criaturas morreram.")
         }
+        recordPhase(light)
         if (tick % 10 == 0) updateSpeciesStats()
     }
 
