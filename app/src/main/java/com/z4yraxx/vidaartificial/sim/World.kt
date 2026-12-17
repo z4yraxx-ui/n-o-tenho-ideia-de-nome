@@ -87,27 +87,51 @@ class World(val seed: Long) {
 
     val vents = ArrayList<Vent>()
 
-    // medidores: média de população e de energia por criatura, separados em dia e noite
+    // medidores: acumulam um ciclo (um dia + uma noite) e só então viram o "último ciclo".
+    // Energia média conta só os ticks em que havia seres, para não puxar a média para zero.
+    private var dayTicks = 0
     private var dayPopSum = 0.0
     private var dayEnSum = 0.0
-    private var dayN = 0
+    private var dayEnN = 0
+    private var nightTicks = 0
     private var nightPopSum = 0.0
     private var nightEnSum = 0.0
-    private var nightN = 0
+    private var nightEnN = 0
 
-    val dayPopAvg: Float get() = if (dayN == 0) 0f else (dayPopSum / dayN).toFloat()
-    val dayEnAvg: Float get() = if (dayN == 0) 0f else (dayEnSum / dayN).toFloat()
-    val nightPopAvg: Float get() = if (nightN == 0) 0f else (nightPopSum / nightN).toFloat()
-    val nightEnAvg: Float get() = if (nightN == 0) 0f else (nightEnSum / nightN).toFloat()
+    private var outDayPop = 0f
+    private var outDayEn = 0f
+    private var outNightPop = 0f
+    private var outNightEn = 0f
+
+    /** Quantos ciclos seguidos passaram sem nenhum ser. */
+    var emptyCycles = 0
+        private set
+
+    val dayPopAvg: Float get() = outDayPop
+    val dayEnAvg: Float get() = outDayEn
+    val nightPopAvg: Float get() = outNightPop
+    val nightEnAvg: Float get() = outNightEn
 
     private fun recordPhase(light: Float) {
         val pop = creatures.size.toDouble()
-        val en = if (creatures.isEmpty()) 0.0 else creatures.sumOf { it.energy.toDouble() } / pop
+        val en = if (creatures.isEmpty()) null else creatures.sumOf { it.energy.toDouble() } / pop
         if (light > 0.02f) {
-            dayPopSum += pop; dayEnSum += en; dayN++
+            dayTicks++; dayPopSum += pop
+            if (en != null) { dayEnSum += en; dayEnN++ }
         } else {
-            nightPopSum += pop; nightEnSum += en; nightN++
+            nightTicks++; nightPopSum += pop
+            if (en != null) { nightEnSum += en; nightEnN++ }
         }
+    }
+
+    private fun closeCycle() {
+        outDayPop = if (dayTicks == 0) 0f else (dayPopSum / dayTicks).toFloat()
+        outDayEn = if (dayEnN == 0) 0f else (dayEnSum / dayEnN).toFloat()
+        outNightPop = if (nightTicks == 0) 0f else (nightPopSum / nightTicks).toFloat()
+        outNightEn = if (nightEnN == 0) 0f else (nightEnSum / nightEnN).toFloat()
+        emptyCycles = if (dayPopSum == 0.0 && nightPopSum == 0.0) emptyCycles + 1 else 0
+        dayTicks = 0; dayPopSum = 0.0; dayEnSum = 0.0; dayEnN = 0
+        nightTicks = 0; nightPopSum = 0.0; nightEnSum = 0.0; nightEnN = 0
     }
 
     init {
@@ -482,7 +506,10 @@ class World(val seed: Long) {
         tick++
         val light = light()
         updateEnvironment(light)
-        if (tick % DAY_TICKS == 0) moveVents()
+        if (tick % DAY_TICKS == 0) {
+            closeCycle()
+            moveVents()
+        }
         tryAbiogenesis()
 
         val n = creatures.size
