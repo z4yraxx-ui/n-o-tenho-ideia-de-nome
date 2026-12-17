@@ -261,7 +261,10 @@ private fun CellInfo(world: World, i: Int) {
     Text("Região: ${Terrain.NAMES[world.terrain[i]]}", style = MaterialTheme.typography.titleMedium)
     Text("Temperatura: ${world.tempAt(i, light).toInt()} °C")
     Text("Nutrientes: ${(world.nutr[i] * 100).toInt()}%")
-    if (world.terrain[i] == Terrain.LAND) Text("Umidade: ${(world.moist[i] * 100).toInt()}%")
+    if (world.terrain[i] == Terrain.LAND) {
+        Text("Umidade: ${(world.moist[i] * 100).toInt()}%")
+        Text("Minerais na rocha: ${(world.rock[i] * 100).toInt()}%")
+    }
 }
 
 @Composable

@@ -59,6 +59,8 @@ class World(val seed: Long) {
     val terrain = IntArray(W * H)
     val nutr = FloatArray(W * H)
     val moist = FloatArray(W * H)
+    /** Minerais guardados na rocha da terra: liberam nutrientes devagar (intemperismo). */
+    val rock = FloatArray(W * H)
 
     var tick = 0
     var rng: Random = Random(seed xor 0x5DEECE66DL)
@@ -157,7 +159,7 @@ class World(val seed: Long) {
         for (i in 0 until W * H) {
             when (terrain[i]) {
                 Terrain.SOUP -> nutr[i] = 0.8f
-                Terrain.LAND -> moist[i] = 0.5f
+                Terrain.LAND -> { moist[i] = 0.5f; rock[i] = 0.4f }
             }
         }
     }
@@ -263,6 +265,37 @@ class World(val seed: Long) {
             }
         }
         System.arraycopy(tmp, 0, nutr, 0, W * H)
+
+        // intemperismo: a rocha solta minerais aos poucos, mais rápido com umidade
+        for (y in 0 until H) {
+            for (x in 0 until W) {
+                val i = y * W + x
+                if (terrain[i] != Terrain.LAND || rock[i] <= 0f) continue
+                val rel = min(rock[i], 0.0004f * (0.5f + moist[i]))
+                rock[i] -= rel
+                nutr[i] = min(1f, nutr[i] + rel)
+            }
+        }
+
+        // escoamento: a chuva leva uma parte dos nutrientes da terra molhada para a água vizinha
+        for (y in 0 until H) {
+            for (x in 0 until W) {
+                val i = y * W + x
+                if (terrain[i] != Terrain.LAND || moist[i] < 0.5f || nutr[i] < 0.05f) continue
+                val nb = when {
+                    x > 0 && isFluid(i - 1) -> i - 1
+                    x < W - 1 && isFluid(i + 1) -> i + 1
+                    y > 0 && isFluid(i - W) -> i - W
+                    y < H - 1 && isFluid(i + W) -> i + W
+                    else -> -1
+                }
+                if (nb >= 0) {
+                    val mv = nutr[i] * 0.01f
+                    nutr[i] -= mv
+                    nutr[nb] = min(1f, nutr[nb] + mv)
+                }
+            }
+        }
 
         // umidade da terra: seca com o calor, a beira d'água mantém úmida
         for (y in 0 until H) {
@@ -453,7 +486,8 @@ class World(val seed: Long) {
         if (e <= 0f || c.age > maxAge) {
             c.dead = true
             // o corpo volta para o ambiente como nutriente
-            nutr[i] = min(1f, nutr[i] + cap * 0.05f)
+            // decomposição: quase tudo que o ser acumulou volta ao ambiente como nutriente
+            nutr[i] = min(1f, nutr[i] + cap * 0.3f)
         }
         c.energy = min(e, cap)
     }
@@ -526,6 +560,7 @@ class World(val seed: Long) {
         o.put("terrain", terrain.joinToString(","))
         o.put("vents", vents.joinToString(";") { "${it.x},${it.y},${if (it.active) 1 else 0}" })
         o.put("moist", moist.joinToString(","))
+        o.put("rock", rock.joinToString(","))
         o.put("meters", meters.joinToString(","))
 
         val cs = JSONArray()
@@ -573,6 +608,7 @@ class World(val seed: Long) {
             }
             fill(w.nutr, o.getString("nutr"))
             fill(w.moist, o.getString("moist"))
+            if (o.has("rock")) fill(w.rock, o.getString("rock"))
             if (o.has("meters")) {
                 val mp = o.getString("meters").split(",")
                 for (k in w.meters.indices) w.meters[k] = mp.getOrNull(k)?.toDoubleOrNull() ?: 0.0
