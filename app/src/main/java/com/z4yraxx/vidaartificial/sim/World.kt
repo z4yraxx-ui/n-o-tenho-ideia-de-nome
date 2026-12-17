@@ -27,8 +27,10 @@ object Terrain {
  */
 object Rules {
     /** Chance por tick, em cada célula de caldo cheia de nutrientes, de uma protocélula surgir. */
-    const val ABIOGENESIS_CHANCE = 0.00008f
-    const val SOUP_NUTRIENT_PER_TICK = 0.04f
+    const val ABIOGENESIS_CHANCE = 0.000008f
+    /** Chance menor, por tick, em qualquer célula de água rica em nutrientes (fora do caldo). */
+    const val ABIOGENESIS_WATER_CHANCE = 0.0000008f
+    const val SOUP_NUTRIENT_PER_TICK = 0.015f
     const val ENERGY_PER_NUTRIENT = 4f
     const val PHOTO_GAIN = 0.35f
 }
@@ -225,12 +227,24 @@ class World(val seed: Long) {
         if (creatures.size + newborns.size >= MAX_POP) return
         for (i in soupCells) {
             if (nutr[i] > 0.5f && rng.nextFloat() < Rules.ABIOGENESIS_CHANCE) {
-                val c = addCreature(i % W, i / W, Genome.random(rng), 8f, 0)
-                if (milestones.add("life")) {
-                    log("A primeira vida surgiu no caldo! (espécie ${c.speciesId})")
-                }
+                spawnFirstLife(i)
                 return
             }
+        }
+        for (i in 0 until W * H) {
+            if (terrain[i] == Terrain.WATER && nutr[i] > 0.6f &&
+                rng.nextFloat() < Rules.ABIOGENESIS_WATER_CHANCE
+            ) {
+                spawnFirstLife(i)
+                return
+            }
+        }
+    }
+
+    private fun spawnFirstLife(i: Int) {
+        val c = addCreature(i % W, i / W, Genome.random(rng), 8f, 0)
+        if (milestones.add("life")) {
+            log("A primeira vida surgiu! (espécie ${c.speciesId})")
         }
     }
 
