@@ -236,6 +236,16 @@ class World(val seed: Long) {
         soupCells = (0 until W * H).filter { terrain[it] == Terrain.SOUP }.toIntArray()
     }
 
+    /** Experimento: tira todo o caldo do mapa de uma vez e desliga as fontes, para não voltar. */
+    fun dryUpSoup() {
+        for (i in 0 until W * H) {
+            if (terrain[i] == Terrain.SOUP) terrain[i] = Terrain.WATER
+        }
+        vents.clear()
+        soupCells = IntArray(0)
+        log("Experimento: todo o caldo foi retirado do mapa.")
+    }
+
     fun light(): Float {
         val ph = (tick % DAY_TICKS) / DAY_TICKS.toFloat()
         return max(0f, sin(2.0 * PI * ph).toFloat())

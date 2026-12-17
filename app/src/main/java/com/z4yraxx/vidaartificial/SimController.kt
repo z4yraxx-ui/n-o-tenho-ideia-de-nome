@@ -56,6 +56,12 @@ class SimController(private val file: File) {
         frame++
     }
 
+    fun dryUpSoup() {
+        world.dryUpSoup()
+        save()
+        frame++
+    }
+
     fun onTap(fx: Float, fy: Float) {
         var best = -1
         var bestD = 2.25f

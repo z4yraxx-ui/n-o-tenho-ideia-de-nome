@@ -125,9 +125,13 @@ fun SimScreen(controller: SimController) {
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Button(onClick = { showEvents = true }) { Text("Avisos (${world.events.size})") }
             OutlinedButton(onClick = { confirmNew = true }) { Text("Novo mundo") }
+            OutlinedButton(onClick = { controller.dryUpSoup() }) { Text("Secar o caldo") }
         }
 
         Inspector(controller, world, f)
