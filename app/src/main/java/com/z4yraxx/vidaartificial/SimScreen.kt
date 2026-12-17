@@ -177,12 +177,10 @@ private fun StatsBar(world: World, frame: Int) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Dia ${world.day} ($phase) • luz ${(light * 100).toInt()}%", style = MaterialTheme.typography.titleMedium)
             Text("Criaturas: ${world.population}/$MAX_POP • Espécies vivas: ${world.speciesAlive} • Já estabelecidas: ${world.speciesEstablished}")
-            Text("Último dia: média ${"%.1f".format(world.dayPopAvg)} seres, energia ${"%.0f".format(world.dayEnAvg)} • " +
-                "Última noite: média ${"%.1f".format(world.nightPopAvg)} seres, energia ${"%.0f".format(world.nightEnAvg)}",
+            Text("Dias com seres: média ${"%.1f".format(world.dayPopAvg)} seres, energia ${"%.0f".format(world.dayEnAvg)} • " +
+                "Noites com seres: média ${"%.1f".format(world.nightPopAvg)} seres, energia ${"%.0f".format(world.nightEnAvg)}",
                 style = MaterialTheme.typography.bodySmall)
-            if (world.emptyCycles > 0) {
-                Text("Ciclos seguidos sem seres: ${world.emptyCycles}", style = MaterialTheme.typography.bodySmall)
-            }
+            Text("Tempo sem seres, somado: ${"%.1f".format(world.emptyDays)} dias", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

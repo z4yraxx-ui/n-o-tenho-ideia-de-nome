@@ -87,51 +87,32 @@ class World(val seed: Long) {
 
     val vents = ArrayList<Vent>()
 
-    // medidores: acumulam um ciclo (um dia + uma noite) e só então viram o "último ciclo".
-    // Energia média conta só os ticks em que havia seres, para não puxar a média para zero.
-    private var dayTicks = 0
-    private var dayPopSum = 0.0
-    private var dayEnSum = 0.0
-    private var dayEnN = 0
-    private var nightTicks = 0
-    private var nightPopSum = 0.0
-    private var nightEnSum = 0.0
-    private var nightEnN = 0
+    // medidores acumulados desde o começo do mundo (salvos junto com ele):
+    // [0] ticks de dia com seres, [1] soma de seres em dia, [2] soma de energia em dia,
+    // [3] ticks de noite com seres, [4] soma de seres em noite, [5] soma de energia em noite,
+    // [6] ticks sem nenhum ser
+    val meters = DoubleArray(7)
 
-    private var outDayPop = 0f
-    private var outDayEn = 0f
-    private var outNightPop = 0f
-    private var outNightEn = 0f
+    val dayPopAvg: Float get() = if (meters[0] == 0.0) 0f else (meters[1] / meters[0]).toFloat()
+    val dayEnAvg: Float get() = if (meters[0] == 0.0) 0f else (meters[2] / meters[0]).toFloat()
+    val nightPopAvg: Float get() = if (meters[3] == 0.0) 0f else (meters[4] / meters[3]).toFloat()
+    val nightEnAvg: Float get() = if (meters[3] == 0.0) 0f else (meters[5] / meters[3]).toFloat()
 
-    /** Quantos ciclos seguidos passaram sem nenhum ser. */
-    var emptyCycles = 0
-        private set
-
-    val dayPopAvg: Float get() = outDayPop
-    val dayEnAvg: Float get() = outDayEn
-    val nightPopAvg: Float get() = outNightPop
-    val nightEnAvg: Float get() = outNightEn
+    /** Tempo somado sem nenhum ser, em dias de simulação. */
+    val emptyDays: Float get() = (meters[6] / DAY_TICKS).toFloat()
 
     private fun recordPhase(light: Float) {
-        val pop = creatures.size.toDouble()
-        val en = if (creatures.isEmpty()) null else creatures.sumOf { it.energy.toDouble() } / pop
-        if (light > 0.02f) {
-            dayTicks++; dayPopSum += pop
-            if (en != null) { dayEnSum += en; dayEnN++ }
-        } else {
-            nightTicks++; nightPopSum += pop
-            if (en != null) { nightEnSum += en; nightEnN++ }
+        if (creatures.isEmpty()) {
+            meters[6] += 1.0
+            return
         }
-    }
-
-    private fun closeCycle() {
-        outDayPop = if (dayTicks == 0) 0f else (dayPopSum / dayTicks).toFloat()
-        outDayEn = if (dayEnN == 0) 0f else (dayEnSum / dayEnN).toFloat()
-        outNightPop = if (nightTicks == 0) 0f else (nightPopSum / nightTicks).toFloat()
-        outNightEn = if (nightEnN == 0) 0f else (nightEnSum / nightEnN).toFloat()
-        emptyCycles = if (dayPopSum == 0.0 && nightPopSum == 0.0) emptyCycles + 1 else 0
-        dayTicks = 0; dayPopSum = 0.0; dayEnSum = 0.0; dayEnN = 0
-        nightTicks = 0; nightPopSum = 0.0; nightEnSum = 0.0; nightEnN = 0
+        val pop = creatures.size.toDouble()
+        val en = creatures.sumOf { it.energy.toDouble() } / pop
+        if (light > 0.02f) {
+            meters[0] += 1.0; meters[1] += pop; meters[2] += en
+        } else {
+            meters[3] += 1.0; meters[4] += pop; meters[5] += en
+        }
     }
 
     init {
@@ -506,10 +487,7 @@ class World(val seed: Long) {
         tick++
         val light = light()
         updateEnvironment(light)
-        if (tick % DAY_TICKS == 0) {
-            closeCycle()
-            moveVents()
-        }
+        if (tick % DAY_TICKS == 0) moveVents()
         tryAbiogenesis()
 
         val n = creatures.size
@@ -548,6 +526,7 @@ class World(val seed: Long) {
         o.put("terrain", terrain.joinToString(","))
         o.put("vents", vents.joinToString(";") { "${it.x},${it.y},${if (it.active) 1 else 0}" })
         o.put("moist", moist.joinToString(","))
+        o.put("meters", meters.joinToString(","))
 
         val cs = JSONArray()
         for (c in creatures) {
@@ -594,6 +573,10 @@ class World(val seed: Long) {
             }
             fill(w.nutr, o.getString("nutr"))
             fill(w.moist, o.getString("moist"))
+            if (o.has("meters")) {
+                val mp = o.getString("meters").split(",")
+                for (k in w.meters.indices) w.meters[k] = mp.getOrNull(k)?.toDoubleOrNull() ?: 0.0
+            }
             if (o.has("terrain")) {
                 val tp = o.getString("terrain").split(",")
                 for (k in w.terrain.indices) w.terrain[k] = tp.getOrNull(k)?.toIntOrNull() ?: Terrain.WATER
