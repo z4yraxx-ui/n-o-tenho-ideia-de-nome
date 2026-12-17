@@ -1,5 +1,6 @@
 package com.z4yraxx.vidaartificial.sim
 
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -28,6 +29,17 @@ class Genome(val g: FloatArray) {
     }
 
     fun encode(): String = g.joinToString(",")
+
+    /** Diferença média entre dois genomas (0 = iguais). Usada para saber se podem se cruzar. */
+    fun distance(o: Genome): Float {
+        var s = 0f
+        for (k in g.indices) s += abs(g[k] - o.g[k])
+        return s / g.size
+    }
+
+    /** Mistura genes de dois pais: cada gene vem de um ou de outro. */
+    fun crossWith(o: Genome, rng: Random): Genome =
+        Genome(FloatArray(g.size) { if (rng.nextBoolean()) g[it] else o.g[it] })
 
     companion object {
         const val PHOTO = 0

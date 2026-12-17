@@ -15,6 +15,9 @@ const val DAY_TICKS = 400
 const val MAX_POP = 50
 const val MAX_CELLS = 8
 
+/** Fonte de caldo: anda pela água, some e reaparece. */
+class Vent(var x: Int, var y: Int, var active: Boolean)
+
 object Terrain {
     const val SOUP = 0   // caldo quente, rico em ingredientes
     const val WATER = 1  // água
@@ -82,6 +85,8 @@ class World(val seed: Long) {
     private var soupCells = IntArray(0)
     private val tmp = FloatArray(W * H)
 
+    val vents = ArrayList<Vent>()
+
     init {
         generateTerrain()
     }
@@ -108,6 +113,7 @@ class World(val seed: Long) {
                 val c = pool[r.nextInt(pool.size)]
                 val cx = c % W
                 val cy = c / W
+                vents.add(Vent(cx, cy, true))
                 for (y in max(0, cy - 3)..min(H - 1, cy + 3)) {
                     for (x in max(0, cx - 3)..min(W - 1, cx + 3)) {
                         val dx = x - cx
@@ -126,6 +132,69 @@ class World(val seed: Long) {
                 Terrain.LAND -> moist[i] = 0.5f
             }
         }
+    }
+
+    private fun paint(cx: Int, cy: Int, soup: Boolean) {
+        for (y in max(0, cy - 2)..min(H - 1, cy + 2)) {
+            for (x in max(0, cx - 2)..min(W - 1, cx + 2)) {
+                val dx = x - cx
+                val dy = y - cy
+                if (dx * dx + dy * dy > 5) continue
+                val i = y * W + x
+                if (soup) {
+                    if (terrain[i] == Terrain.WATER) {
+                        terrain[i] = Terrain.SOUP
+                        nutr[i] = max(nutr[i], 0.8f)
+                    }
+                } else if (terrain[i] == Terrain.SOUP) {
+                    terrain[i] = Terrain.WATER
+                }
+            }
+        }
+    }
+
+    private fun randomWaterNear(cx: Int, cy: Int, radius: Int): IntArray? {
+        val cands = ArrayList<Int>()
+        for (y in max(0, cy - radius)..min(H - 1, cy + radius)) {
+            for (x in max(0, cx - radius)..min(W - 1, cx + radius)) {
+                if (terrain[y * W + x] == Terrain.WATER) cands.add(y * W + x)
+            }
+        }
+        if (cands.isEmpty()) return null
+        val i = cands[rng.nextInt(cands.size)]
+        return intArrayOf(i % W, i / W)
+    }
+
+    /** Uma vez por dia: as fontes de caldo andam pela água, somem e reaparecem. */
+    private fun moveVents() {
+        for (v in vents) {
+            val r = rng.nextFloat()
+            if (v.active) {
+                if (r < 0.15f) {
+                    paint(v.x, v.y, false)
+                    v.active = false
+                    log("Uma fonte de caldo secou.")
+                } else if (r < 0.45f) {
+                    val next = randomWaterNear(v.x, v.y, 5)
+                    if (next != null) {
+                        paint(v.x, v.y, false)
+                        v.x = next[0]
+                        v.y = next[1]
+                        paint(v.x, v.y, true)
+                    }
+                }
+            } else if (r < 0.25f) {
+                val spot = randomWaterNear(W / 2, H / 2, max(W, H))
+                if (spot != null) {
+                    v.x = spot[0]
+                    v.y = spot[1]
+                    v.active = true
+                    paint(v.x, v.y, true)
+                    log("Uma nova fonte de caldo apareceu.")
+                }
+            }
+        }
+        soupCells = (0 until W * H).filter { terrain[it] == Terrain.SOUP }.toIntArray()
     }
 
     fun light(): Float {
@@ -252,6 +321,13 @@ class World(val seed: Long) {
     private fun avgGene(c: Creature, idx: Int): Float =
         c.cells.sumOf { it.g[idx].toDouble() }.toFloat() / c.cells.size
 
+    /** Parceiro próximo e parecido o bastante para se cruzar. */
+    private fun findPartner(c: Creature): Creature? =
+        creatures.firstOrNull {
+            it !== c && !it.dead && abs(it.x - c.x) <= 3 && abs(it.y - c.y) <= 3 &&
+                it.energy > 0.3f * it.capacity && it.genome.distance(c.genome) < 0.25f
+        }
+
     private fun stepCreature(c: Creature, light: Float) {
         var i = c.y * W + c.x
         val t = tempAt(i, light)
@@ -328,8 +404,19 @@ class World(val seed: Long) {
                 e = half
                 val cx = (c.x + rng.nextInt(3) - 1).coerceIn(0, W - 1)
                 val cy = (c.y + rng.nextInt(3) - 1).coerceIn(0, H - 1)
-                val founder = c.cells[rng.nextInt(c.cells.size)].mutated(rng)
-                addCreature(cx, cy, founder, half, c.speciesId)
+                val partner = findPartner(c)
+                val child = if (partner != null && rng.nextFloat() < 0.7f) {
+                    // reprodução sexuada: o filho mistura genes de dois seres
+                    partner.energy *= 0.9f
+                    if (milestones.add("sex")) {
+                        log("Dois seres se reproduziram juntos pela primeira vez (espécie ${c.speciesId}).")
+                    }
+                    c.genome.crossWith(partner.genome, rng).mutated(rng)
+                } else {
+                    // reprodução assexuada: um ser só, com cópia mutada
+                    c.cells[rng.nextInt(c.cells.size)].mutated(rng)
+                }
+                addCreature(cx, cy, child, half, c.speciesId)
             }
         }
 
@@ -372,6 +459,7 @@ class World(val seed: Long) {
         tick++
         val light = light()
         updateEnvironment(light)
+        if (tick % DAY_TICKS == 0) moveVents()
         tryAbiogenesis()
 
         val n = creatures.size
@@ -406,6 +494,8 @@ class World(val seed: Long) {
         o.put("nextSpecies", nextSpeciesId)
         o.put("lifeAlive", lifeAlive)
         o.put("nutr", nutr.joinToString(","))
+        o.put("terrain", terrain.joinToString(","))
+        o.put("vents", vents.joinToString(";") { "${it.x},${it.y},${if (it.active) 1 else 0}" })
         o.put("moist", moist.joinToString(","))
 
         val cs = JSONArray()
@@ -453,6 +543,16 @@ class World(val seed: Long) {
             }
             fill(w.nutr, o.getString("nutr"))
             fill(w.moist, o.getString("moist"))
+            if (o.has("terrain")) {
+                val tp = o.getString("terrain").split(",")
+                for (k in w.terrain.indices) w.terrain[k] = tp.getOrNull(k)?.toIntOrNull() ?: Terrain.WATER
+                w.vents.clear()
+                for (v in o.getString("vents").split(";")) {
+                    val p = v.split(",")
+                    if (p.size == 3) w.vents.add(Vent(p[0].toInt(), p[1].toInt(), p[2] == "1"))
+                }
+                w.soupCells = (0 until W * H).filter { w.terrain[it] == Terrain.SOUP }.toIntArray()
+            }
 
             val cs = o.getJSONArray("creatures")
             for (k in 0 until cs.length()) {
