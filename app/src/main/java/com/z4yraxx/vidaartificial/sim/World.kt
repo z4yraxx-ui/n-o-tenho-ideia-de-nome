@@ -89,6 +89,15 @@ class World(val seed: Long) {
 
     val vents = ArrayList<Vent>()
 
+    // fluxo de energia acumulado: [1] gasto, [2] ticks-ser vividos, [3] ganho com luz, [4] ganho com nutrientes
+    val flow = DoubleArray(5)
+
+    /** Por ser, por dia (média): quanto vem da luz, dos nutrientes e quanto é gasto. */
+    val lightGainPerDay: Float get() = perDay(3)
+    val nutrGainPerDay: Float get() = perDay(4)
+    val spentPerDay: Float get() = perDay(1)
+    private fun perDay(k: Int): Float = if (flow[2] == 0.0) 0f else (flow[k] / flow[2] * DAY_TICKS).toFloat()
+
     // medidores acumulados desde o começo do mundo (salvos junto com ele):
     // [0] ticks de dia com seres, [1] soma de seres em dia, [2] soma de energia em dia,
     // [3] ticks de noite com seres, [4] soma de seres em noite, [5] soma de energia em noite,
@@ -393,15 +402,19 @@ class World(val seed: Long) {
         var i = c.y * W + c.x
         val t = tempAt(i, light)
         c.age++
+        flow[2] += 1.0
         var e = c.energy
 
         // cada célula ganha e gasta energia com os próprios genes; a energia é do grupo
         for (cell in c.cells) {
             val gn = cell.g
-            e += gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN
+            val pg = gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN
+            e += pg
+            flow[3] += pg
             val take = min(nutr[i], gn[Genome.ABSORB] * 0.12f)
             nutr[i] -= take
             e += take * Rules.ENERGY_PER_NUTRIENT
+            flow[4] += take * Rules.ENERGY_PER_NUTRIENT
 
             var cost = 0.02f + 0.05f * gn[Genome.SIZE] + 0.02f * gn[Genome.PHOTO] +
                 0.03f * gn[Genome.DRY] + 0.02f * gn[Genome.SENSE] + 0.02f * gn[Genome.TOL]
@@ -411,6 +424,7 @@ class World(val seed: Long) {
                 cost += (1f - moist[i]) * (1f - gn[Genome.DRY]) * 0.25f
             }
             e -= cost
+            flow[1] += cost
         }
 
         val speed = avgGene(c, Genome.SPEED)
@@ -439,7 +453,9 @@ class World(val seed: Long) {
                 c.x = nx
                 c.y = ny
                 i = ny * W + nx
-                e -= 0.03f * (1f + size) * c.cells.size
+                val mc = 0.03f * (1f + size) * c.cells.size
+                e -= mc
+                flow[1] += mc
                 if (terrain[i] == Terrain.LAND && milestones.add("land")) {
                     log("Uma criatura chegou à terra firme (espécie ${c.speciesId}).")
                 }
@@ -562,6 +578,7 @@ class World(val seed: Long) {
         o.put("moist", moist.joinToString(","))
         o.put("rock", rock.joinToString(","))
         o.put("meters", meters.joinToString(","))
+        o.put("flow", flow.joinToString(","))
 
         val cs = JSONArray()
         for (c in creatures) {
@@ -608,6 +625,10 @@ class World(val seed: Long) {
             }
             fill(w.nutr, o.getString("nutr"))
             fill(w.moist, o.getString("moist"))
+            if (o.has("flow")) {
+                val fp = o.getString("flow").split(",")
+                for (k in w.flow.indices) w.flow[k] = fp.getOrNull(k)?.toDoubleOrNull() ?: 0.0
+            }
             if (o.has("rock")) fill(w.rock, o.getString("rock"))
             if (o.has("meters")) {
                 val mp = o.getString("meters").split(",")

@@ -181,6 +181,8 @@ private fun StatsBar(world: World, frame: Int) {
                 "Noites com seres: média ${"%.1f".format(world.nightPopAvg)} seres, energia ${"%.0f".format(world.nightEnAvg)}",
                 style = MaterialTheme.typography.bodySmall)
             Text("Tempo sem seres, somado: ${"%.1f".format(world.emptyDays)} dias", style = MaterialTheme.typography.bodySmall)
+            Text("Por ser, por dia: luz +${"%.1f".format(world.lightGainPerDay)}, nutrientes +${"%.1f".format(world.nutrGainPerDay)}, gasto −${"%.1f".format(world.spentPerDay)}",
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
