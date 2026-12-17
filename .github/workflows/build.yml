@@ -23,6 +23,9 @@ jobs:
         with:
           gradle-version: '8.10'
 
+      - name: Unit tests (simulação)
+        run: gradle :app:testDebugUnitTest -i --no-daemon
+
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
 

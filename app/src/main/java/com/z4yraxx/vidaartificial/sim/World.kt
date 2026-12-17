@@ -1,0 +1,451 @@
+package com.z4yraxx.vidaartificial.sim
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
+
+const val W = 64
+const val H = 40
+const val DAY_TICKS = 400
+const val MAX_POP = 50
+
+object Terrain {
+    const val SOUP = 0   // caldo quente, rico em ingredientes
+    const val WATER = 1  // água
+    const val LAND = 2   // terra firme
+    val NAMES = arrayOf("Caldo", "Água", "Terra")
+}
+
+/**
+ * As regras do mundo. Nada aqui diz o que deve nascer: só o que custa viver
+ * e o que o ambiente oferece. Mexer nesses números muda o tipo de mundo.
+ */
+object Rules {
+    /** Chance por tick, em cada célula de caldo cheia de nutrientes, de uma protocélula surgir. */
+    const val ABIOGENESIS_CHANCE = 0.00008f
+    const val SOUP_NUTRIENT_PER_TICK = 0.04f
+    const val ENERGY_PER_NUTRIENT = 4f
+    const val PHOTO_GAIN = 0.35f
+}
+
+private class ValueNoise(rng: Random, val nx: Int, val ny: Int) {
+    private val v = Array(ny + 2) { FloatArray(nx + 2) { rng.nextFloat() } }
+
+    fun at(fx: Float, fy: Float): Float {
+        val x0 = fx.toInt()
+        val y0 = fy.toInt()
+        val tx = fx - x0
+        val ty = fy - y0
+        val sx = tx * tx * (3f - 2f * tx)
+        val sy = ty * ty * (3f - 2f * ty)
+        val a = v[y0][x0] * (1f - sx) + v[y0][x0 + 1] * sx
+        val b = v[y0 + 1][x0] * (1f - sx) + v[y0 + 1][x0 + 1] * sx
+        return a * (1f - sy) + b * sy
+    }
+}
+
+class World(val seed: Long) {
+    val terrain = IntArray(W * H)
+    val nutr = FloatArray(W * H)
+    val moist = FloatArray(W * H)
+
+    var tick = 0
+    var rng: Random = Random(seed xor 0x5DEECE66DL)
+
+    val creatures = ArrayList<Creature>()
+    private val newborns = ArrayList<Creature>()
+    private var nextCreatureId = 1
+
+    val speciesByKey = HashMap<String, Int>()
+    val speciesInfo = HashMap<Int, SpeciesInfo>()
+    private var nextSpeciesId = 1
+
+    val events = ArrayList<WorldEvent>()
+    private val milestones = HashSet<String>()
+    private var lifeAlive = false
+
+    /** Espécies vivas agora e espécies já estabelecidas na história (atualizado a cada 10 ticks). */
+    var speciesAlive = 0
+        private set
+    var speciesEstablished = 0
+        private set
+    private val aliveCounts = HashMap<Int, Int>()
+
+    private var soupCells = IntArray(0)
+    private val tmp = FloatArray(W * H)
+
+    init {
+        generateTerrain()
+    }
+
+    // ---------------------------------------------------------------- mundo
+
+    private fun generateTerrain() {
+        val r = Random(seed)
+        val coarse = ValueNoise(r, W / 8, H / 8)
+        val fine = ValueNoise(r, W / 4, H / 4)
+        for (y in 0 until H) {
+            for (x in 0 until W) {
+                val h = 0.65f * coarse.at(x / 8f, y / 8f) +
+                    0.35f * fine.at(x / 4f, y / 4f) +
+                    0.45f * (x / (W - 1f) - 0.5f)
+                terrain[y * W + x] = if (h < 0.5f) Terrain.WATER else Terrain.LAND
+            }
+        }
+        // "chaminés" quentes no fundo da água: é lá que fica o caldo
+        val waterCells = (0 until W * H).filter { terrain[it] == Terrain.WATER && it % W < W * 6 / 10 }
+        val pool = if (waterCells.isEmpty()) (0 until W * H).filter { terrain[it] == Terrain.WATER } else waterCells
+        if (pool.isNotEmpty()) {
+            repeat(2) {
+                val c = pool[r.nextInt(pool.size)]
+                val cx = c % W
+                val cy = c / W
+                for (y in max(0, cy - 3)..min(H - 1, cy + 3)) {
+                    for (x in max(0, cx - 3)..min(W - 1, cx + 3)) {
+                        val dx = x - cx
+                        val dy = y - cy
+                        if (dx * dx + dy * dy <= 5 && terrain[y * W + x] == Terrain.WATER) {
+                            terrain[y * W + x] = Terrain.SOUP
+                        }
+                    }
+                }
+            }
+        }
+        soupCells = (0 until W * H).filter { terrain[it] == Terrain.SOUP }.toIntArray()
+        for (i in 0 until W * H) {
+            when (terrain[i]) {
+                Terrain.SOUP -> nutr[i] = 0.8f
+                Terrain.LAND -> moist[i] = 0.5f
+            }
+        }
+    }
+
+    fun light(): Float {
+        val ph = (tick % DAY_TICKS) / DAY_TICKS.toFloat()
+        return max(0f, sin(2.0 * PI * ph).toFloat())
+    }
+
+    fun tempAt(i: Int, light: Float): Float = when (terrain[i]) {
+        Terrain.SOUP -> 52f + 6f * light
+        Terrain.WATER -> 15f + 6f * light
+        else -> 6f + 24f * light
+    }
+
+    val day: Int get() = tick / DAY_TICKS + 1
+    val population: Int get() = creatures.size
+
+    private fun isFluid(i: Int) = terrain[i] != Terrain.LAND
+
+    private fun updateEnvironment(light: Float) {
+        // nutrientes: difundem pela água, o caldo produz, a água perde um pouco
+        for (y in 0 until H) {
+            for (x in 0 until W) {
+                val i = y * W + x
+                if (isFluid(i)) {
+                    var sum = 0f
+                    var cnt = 0
+                    if (x > 0 && isFluid(i - 1)) { sum += nutr[i - 1]; cnt++ }
+                    if (x < W - 1 && isFluid(i + 1)) { sum += nutr[i + 1]; cnt++ }
+                    if (y > 0 && isFluid(i - W)) { sum += nutr[i - W]; cnt++ }
+                    if (y < H - 1 && isFluid(i + W)) { sum += nutr[i + W]; cnt++ }
+                    var n = nutr[i] + 0.12f * (sum - cnt * nutr[i])
+                    if (terrain[i] == Terrain.SOUP) n += Rules.SOUP_NUTRIENT_PER_TICK
+                    else n *= 0.996f
+                    tmp[i] = min(1f, max(0f, n))
+                } else {
+                    tmp[i] = nutr[i] * 0.999f
+                }
+            }
+        }
+        System.arraycopy(tmp, 0, nutr, 0, W * H)
+
+        // umidade da terra: seca com o calor, a beira d'água mantém úmida
+        for (y in 0 until H) {
+            for (x in 0 until W) {
+                val i = y * W + x
+                if (terrain[i] != Terrain.LAND) continue
+                val t = tempAt(i, light)
+                var m = moist[i] - 0.0012f * (1f + max(0f, t - 20f) / 15f)
+                val nearWater = (x > 0 && isFluid(i - 1)) || (x < W - 1 && isFluid(i + 1)) ||
+                    (y > 0 && isFluid(i - W)) || (y < H - 1 && isFluid(i + W))
+                if (nearWater) m += 0.01f
+                moist[i] = min(1f, max(0f, m))
+            }
+        }
+
+        // chuva: molha um pedaço da terra e traz um pouco de nutrientes
+        if (rng.nextFloat() < 0.008f) {
+            val cx = rng.nextInt(W)
+            val cy = rng.nextInt(H)
+            for (y in max(0, cy - 7)..min(H - 1, cy + 7)) {
+                for (x in max(0, cx - 7)..min(W - 1, cx + 7)) {
+                    val dx = x - cx
+                    val dy = y - cy
+                    val i = y * W + x
+                    if (dx * dx + dy * dy <= 49 && terrain[i] == Terrain.LAND) {
+                        moist[i] = min(1f, moist[i] + 0.7f)
+                        nutr[i] = min(1f, nutr[i] + 0.05f)
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- vida
+
+    private fun log(text: String) {
+        events.add(WorldEvent(tick, text))
+        if (events.size > 150) events.removeAt(0)
+    }
+
+    private fun speciesFor(genome: Genome, parentSpecies: Int): Int {
+        val k = genome.key()
+        speciesByKey[k]?.let { return it }
+        val id = nextSpeciesId++
+        speciesByKey[k] = id
+        speciesInfo[id] = SpeciesInfo(id, k, tick, parentSpecies)
+        return id
+    }
+
+    private fun addCreature(x: Int, y: Int, genome: Genome, energy: Float, parentSpecies: Int): Creature {
+        val c = Creature(nextCreatureId++, x, y, genome, energy, 0, speciesFor(genome, parentSpecies))
+        newborns.add(c)
+        if (genome.g[Genome.PHOTO] >= 0.6f && milestones.add("photo")) {
+            log("Surgiu a primeira criatura com fotossíntese forte (espécie ${c.speciesId}).")
+        }
+        return c
+    }
+
+    private fun tryAbiogenesis() {
+        if (creatures.size + newborns.size >= MAX_POP) return
+        for (i in soupCells) {
+            if (nutr[i] > 0.5f && rng.nextFloat() < Rules.ABIOGENESIS_CHANCE) {
+                val c = addCreature(i % W, i / W, Genome.random(rng), 8f, 0)
+                if (milestones.add("life")) {
+                    log("A primeira vida surgiu no caldo! (espécie ${c.speciesId})")
+                }
+                return
+            }
+        }
+    }
+
+    private fun stepCreature(c: Creature, light: Float) {
+        val gn = c.genome.g
+        var i = c.y * W + c.x
+        val t = tempAt(i, light)
+        c.age++
+        var e = c.energy
+
+        // ganhos
+        e += gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN
+        val take = min(nutr[i], gn[Genome.ABSORB] * 0.12f)
+        nutr[i] -= take
+        e += take * Rules.ENERGY_PER_NUTRIENT
+
+        // custos
+        var cost = 0.02f + 0.05f * gn[Genome.SIZE] + 0.02f * gn[Genome.PHOTO] +
+            0.03f * gn[Genome.DRY] + 0.02f * gn[Genome.SENSE] + 0.02f * gn[Genome.TOL]
+        val outOfRange = abs(t - gn[Genome.THERMAL] * 80f) - (3f + gn[Genome.TOL] * 25f)
+        if (outOfRange > 0f) cost += outOfRange * 0.015f
+        if (terrain[i] == Terrain.LAND) {
+            cost += (1f - moist[i]) * (1f - gn[Genome.DRY]) * 0.25f
+        }
+        e -= cost
+
+        // movimento
+        if (rng.nextFloat() < gn[Genome.SPEED] * 0.5f) {
+            var nx = c.x
+            var ny = c.y
+            if (rng.nextFloat() < gn[Genome.SENSE]) {
+                var best = -1f
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val xx = c.x + dx
+                    val yy = c.y + dy
+                    if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue
+                    val v = nutr[yy * W + xx] + rng.nextFloat() * 0.01f
+                    if (v > best) { best = v; nx = xx; ny = yy }
+                }
+            } else {
+                nx = (c.x + rng.nextInt(3) - 1).coerceIn(0, W - 1)
+                ny = (c.y + rng.nextInt(3) - 1).coerceIn(0, H - 1)
+            }
+            if (nx != c.x || ny != c.y) {
+                c.x = nx
+                c.y = ny
+                i = ny * W + nx
+                e -= 0.03f * (1f + gn[Genome.SIZE])
+                if (terrain[i] == Terrain.LAND && milestones.add("land")) {
+                    log("Uma criatura chegou à terra firme (espécie ${c.speciesId}).")
+                }
+            }
+        }
+
+        // reprodução
+        val cap = c.capacity
+        val threshold = cap * (0.5f + 0.45f * gn[Genome.REPRO])
+        if (e >= threshold && creatures.size + newborns.size < MAX_POP) {
+            val half = e * 0.5f
+            e = half
+            val cx = (c.x + rng.nextInt(3) - 1).coerceIn(0, W - 1)
+            val cy = (c.y + rng.nextInt(3) - 1).coerceIn(0, H - 1)
+            addCreature(cx, cy, c.genome.mutated(rng), half, c.speciesId)
+        }
+
+        // morte
+        val maxAge = 3000 + (3000f * gn[Genome.SIZE]).toInt()
+        if (e <= 0f || c.age > maxAge) {
+            c.dead = true
+            // o corpo volta para o ambiente como nutriente
+            val back = c.capacity * 0.05f
+            nutr[i] = min(1f, nutr[i] + back)
+        }
+        c.energy = min(e, cap)
+    }
+
+    private fun updateSpeciesStats() {
+        aliveCounts.clear()
+        for (c in creatures) aliveCounts[c.speciesId] = (aliveCounts[c.speciesId] ?: 0) + 1
+        speciesAlive = aliveCounts.size
+        for ((id, n) in aliveCounts) {
+            val info = speciesInfo[id] ?: continue
+            if (n >= 4 && !info.announced) {
+                info.announced = true
+                val from = if (info.parentId != 0) " (descendente da espécie ${info.parentId})" else ""
+                log("Espécie $id se estabeleceu$from.")
+            }
+        }
+        var established = 0
+        for (info in speciesInfo.values) {
+            if (info.announced) {
+                established++
+                if (aliveCounts[info.id] == null && info.announced && !milestones.contains("ext${info.id}")) {
+                    milestones.add("ext${info.id}")
+                    log("A espécie ${info.id} foi extinta.")
+                }
+            }
+        }
+        speciesEstablished = established
+    }
+
+    fun step() {
+        tick++
+        val light = light()
+        updateEnvironment(light)
+        tryAbiogenesis()
+
+        val n = creatures.size
+        for (k in 0 until n) {
+            val c = creatures[k]
+            if (!c.dead) stepCreature(c, light)
+        }
+        creatures.removeAll { it.dead }
+        creatures.addAll(newborns)
+        newborns.clear()
+
+        if (creatures.size >= MAX_POP && milestones.add("cap")) {
+            log("A população chegou ao teto de $MAX_POP criaturas.")
+        }
+        if (creatures.isNotEmpty()) {
+            lifeAlive = true
+        } else if (lifeAlive) {
+            lifeAlive = false
+            log("Todas as criaturas morreram.")
+        }
+        if (tick % 10 == 0) updateSpeciesStats()
+    }
+
+    // ---------------------------------------------------------------- salvar
+
+    fun toJson(): JSONObject {
+        val o = JSONObject()
+        o.put("v", 1)
+        o.put("seed", seed)
+        o.put("tick", tick)
+        o.put("nextCreature", nextCreatureId)
+        o.put("nextSpecies", nextSpeciesId)
+        o.put("lifeAlive", lifeAlive)
+        o.put("nutr", nutr.joinToString(","))
+        o.put("moist", moist.joinToString(","))
+
+        val cs = JSONArray()
+        for (c in creatures) {
+            val j = JSONObject()
+            j.put("id", c.id); j.put("x", c.x); j.put("y", c.y)
+            j.put("e", c.energy.toDouble()); j.put("age", c.age); j.put("sp", c.speciesId)
+            j.put("g", c.genome.encode())
+            cs.put(j)
+        }
+        o.put("creatures", cs)
+
+        val ss = JSONArray()
+        for (s in speciesInfo.values) {
+            val j = JSONObject()
+            j.put("id", s.id); j.put("key", s.key); j.put("born", s.bornTick)
+            j.put("parent", s.parentId); j.put("ann", s.announced)
+            ss.put(j)
+        }
+        o.put("species", ss)
+
+        val ev = JSONArray()
+        for (e in events) {
+            val j = JSONObject()
+            j.put("t", e.tick); j.put("s", e.text)
+            ev.put(j)
+        }
+        o.put("events", ev)
+        o.put("milestones", JSONArray(milestones.toList()))
+        return o
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): World {
+            val w = World(o.getLong("seed"))
+            w.tick = o.getInt("tick")
+            w.rng = Random(w.seed + w.tick)
+            w.nextCreatureId = o.getInt("nextCreature")
+            w.nextSpeciesId = o.getInt("nextSpecies")
+            w.lifeAlive = o.optBoolean("lifeAlive", false)
+
+            fun fill(dst: FloatArray, s: String) {
+                val p = s.split(",")
+                for (i in dst.indices) dst[i] = p.getOrNull(i)?.toFloatOrNull() ?: 0f
+            }
+            fill(w.nutr, o.getString("nutr"))
+            fill(w.moist, o.getString("moist"))
+
+            val cs = o.getJSONArray("creatures")
+            for (k in 0 until cs.length()) {
+                val j = cs.getJSONObject(k)
+                w.creatures.add(
+                    Creature(
+                        j.getInt("id"), j.getInt("x"), j.getInt("y"),
+                        Genome.decode(j.getString("g")), j.getDouble("e").toFloat(),
+                        j.getInt("age"), j.getInt("sp")
+                    )
+                )
+            }
+            val ss = o.getJSONArray("species")
+            for (k in 0 until ss.length()) {
+                val j = ss.getJSONObject(k)
+                val info = SpeciesInfo(j.getInt("id"), j.getString("key"), j.getInt("born"), j.getInt("parent"), j.getBoolean("ann"))
+                w.speciesInfo[info.id] = info
+                w.speciesByKey[info.key] = info.id
+            }
+            val ev = o.getJSONArray("events")
+            for (k in 0 until ev.length()) {
+                val j = ev.getJSONObject(k)
+                w.events.add(WorldEvent(j.getInt("t"), j.getString("s")))
+            }
+            val ms = o.getJSONArray("milestones")
+            for (k in 0 until ms.length()) w.milestones.add(ms.getString(k))
+            w.updateSpeciesStats()
+            return w
+        }
+    }
+}
