@@ -223,7 +223,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWorld(world: Wo
         }
     }
     for (c in world.creatures) {
-        val rad = cw * (0.28f + 0.22f * c.genome.g[Genome.SIZE]) * kotlin.math.sqrt(c.cells.toFloat())
+        val rad = cw * (0.28f + 0.22f * c.genome.g[Genome.SIZE]) * kotlin.math.sqrt(c.cells.size.toFloat())
         val center = Offset((c.x + 0.5f) * cw, (c.y + 0.5f) * ch)
         drawCircle(color = creatureColor(c), radius = rad, center = center)
         if (c.id == selectedId) {
@@ -274,7 +274,7 @@ private fun CreatureInfo(world: World, c: Creature) {
         ) {}
         Column {
             Text("Espécie ${c.speciesId} • criatura ${c.id}", style = MaterialTheme.typography.titleMedium)
-            Text("Idade: ${c.age} ticks • Células: ${c.cells}")
+            Text("Idade: ${c.age} ticks • Células: ${c.cells.size}")
         }
     }
     Text("Energia (fome): ${c.energy.toInt()} / ${c.capacity.toInt()}")
@@ -282,18 +282,26 @@ private fun CreatureInfo(world: World, c: Creature) {
     Text("Onde está: ${Terrain.NAMES[world.terrain[i]]}, ${world.tempAt(i, light).toInt()} °C" +
         if (world.terrain[i] == Terrain.LAND) ", umidade ${(world.moist[i] * 100).toInt()}%" else "")
 
-    Text("O que a cor indica", style = MaterialTheme.typography.titleSmall)
-    Text("Verde = fotossíntese (${pct(c.genome.g[Genome.PHOTO])}). " +
-        "Vermelho = temperatura ideal alta, mais quente (${pct(c.genome.g[Genome.THERMAL])}). " +
-        "Azul = proteção contra ressecamento (${pct(c.genome.g[Genome.DRY])}).")
-
-    Text("Genes", style = MaterialTheme.typography.titleSmall)
-    for (k in 0 until Genome.N) {
-        val v = c.genome.g[k]
-        val extra = if (k == Genome.THERMAL) " (${(v * 80).toInt()} °C)" else ""
-        Text("${Genome.NAMES[k]}: ${pct(v)}$extra", style = MaterialTheme.typography.bodySmall)
-        LinearProgressIndicator(progress = { v }, modifier = Modifier.fillMaxWidth())
+    Text("Células: ${c.cells.size}", style = MaterialTheme.typography.titleSmall)
+    c.cells.forEachIndexed { k, cell ->
+        Text("Célula ${k + 1}: ${cellSummary(cell.g)}", style = MaterialTheme.typography.bodySmall)
     }
+
+    Text("Cor (da célula fundadora): verde = fotossíntese (${pct(c.genome.g[Genome.PHOTO])}), " +
+        "vermelho = calor (${pct(c.genome.g[Genome.THERMAL])}), " +
+        "azul = proteção contra ressecamento (${pct(c.genome.g[Genome.DRY])}).")
+}
+
+/** Resumo curto do que uma célula faz, sem listar todos os genes. */
+fun cellSummary(g: FloatArray): String {
+    val traits = ArrayList<String>()
+    if (g[Genome.PHOTO] > 0.6f) traits.add("capta luz")
+    if (g[Genome.ABSORB] > 0.6f) traits.add("absorve nutrientes")
+    if (g[Genome.SPEED] > 0.6f) traits.add("ajuda a se mover")
+    if (g[Genome.DRY] > 0.6f) traits.add("protege contra ressecamento")
+    if (g[Genome.THERMAL] > 0.7f) traits.add("prefere calor")
+    else if (g[Genome.THERMAL] < 0.3f) traits.add("prefere frio")
+    return if (traits.isEmpty()) "sem função marcante" else traits.joinToString(", ")
 }
 
 private fun pct(v: Float) = "${(v * 100).toInt()}%"

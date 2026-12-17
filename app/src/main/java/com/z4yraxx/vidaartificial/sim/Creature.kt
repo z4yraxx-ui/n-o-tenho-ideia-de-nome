@@ -4,18 +4,23 @@ class Creature(
     val id: Int,
     var x: Int,
     var y: Int,
-    val genome: Genome,
+    /** Uma entrada por célula do grupo. Cada célula tem seus próprios genes. */
+    val cells: MutableList<Genome>,
     var energy: Float,
     var age: Int,
     val speciesId: Int
 ) {
     var dead = false
 
-    /** Quantas células formam o corpo. 1 = criatura de uma célula só. */
-    var cells = 1
+    /** Genes da célula fundadora: definem a espécie e as cores. */
+    val genome: Genome get() = cells[0]
 
-    /** Quanta energia o corpo consegue guardar. */
-    val capacity: Float get() = (10f + 20f * genome.g[Genome.SIZE]) * cells
+    /** Quanta energia o grupo consegue guardar: soma da capacidade de cada célula. */
+    val capacity: Float get() {
+        var s = 0f
+        for (cell in cells) s += 10f + 20f * cell.g[Genome.SIZE]
+        return s
+    }
 }
 
 class SpeciesInfo(

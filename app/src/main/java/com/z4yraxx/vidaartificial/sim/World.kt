@@ -216,7 +216,7 @@ class World(val seed: Long) {
     }
 
     private fun addCreature(x: Int, y: Int, genome: Genome, energy: Float, parentSpecies: Int): Creature {
-        val c = Creature(nextCreatureId++, x, y, genome, energy, 0, speciesFor(genome, parentSpecies))
+        val c = Creature(nextCreatureId++, x, y, mutableListOf(genome), energy, 0, speciesFor(genome, parentSpecies))
         newborns.add(c)
         if (genome.g[Genome.PHOTO] >= 0.6f && milestones.add("photo")) {
             log("Surgiu a primeira criatura com fotossíntese forte (espécie ${c.speciesId}).")
@@ -249,34 +249,42 @@ class World(val seed: Long) {
         }
     }
 
+    private fun avgGene(c: Creature, idx: Int): Float =
+        c.cells.sumOf { it.g[idx].toDouble() }.toFloat() / c.cells.size
+
     private fun stepCreature(c: Creature, light: Float) {
-        val gn = c.genome.g
         var i = c.y * W + c.x
         val t = tempAt(i, light)
         c.age++
         var e = c.energy
 
-        // ganhos
-        e += gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN * c.cells
-        val take = min(nutr[i], gn[Genome.ABSORB] * 0.12f * c.cells)
-        nutr[i] -= take
-        e += take * Rules.ENERGY_PER_NUTRIENT
+        // cada célula ganha e gasta energia com os próprios genes; a energia é do grupo
+        for (cell in c.cells) {
+            val gn = cell.g
+            e += gn[Genome.PHOTO] * light * Rules.PHOTO_GAIN
+            val take = min(nutr[i], gn[Genome.ABSORB] * 0.12f)
+            nutr[i] -= take
+            e += take * Rules.ENERGY_PER_NUTRIENT
 
-        // custos
-        var cost = 0.02f + 0.05f * gn[Genome.SIZE] + 0.02f * gn[Genome.PHOTO] +
-            0.03f * gn[Genome.DRY] + 0.02f * gn[Genome.SENSE] + 0.02f * gn[Genome.TOL]
-        val outOfRange = abs(t - gn[Genome.THERMAL] * 80f) - (3f + gn[Genome.TOL] * 25f)
-        if (outOfRange > 0f) cost += outOfRange * 0.015f
-        if (terrain[i] == Terrain.LAND) {
-            cost += (1f - moist[i]) * (1f - gn[Genome.DRY]) * 0.25f
+            var cost = 0.02f + 0.05f * gn[Genome.SIZE] + 0.02f * gn[Genome.PHOTO] +
+                0.03f * gn[Genome.DRY] + 0.02f * gn[Genome.SENSE] + 0.02f * gn[Genome.TOL]
+            val outOfRange = abs(t - gn[Genome.THERMAL] * 80f) - (3f + gn[Genome.TOL] * 25f)
+            if (outOfRange > 0f) cost += outOfRange * 0.015f
+            if (terrain[i] == Terrain.LAND) {
+                cost += (1f - moist[i]) * (1f - gn[Genome.DRY]) * 0.25f
+            }
+            e -= cost
         }
-        e -= cost * c.cells
 
-        // movimento
-        if (rng.nextFloat() < gn[Genome.SPEED] * 0.5f) {
+        val speed = avgGene(c, Genome.SPEED)
+        val sense = avgGene(c, Genome.SENSE)
+        val size = avgGene(c, Genome.SIZE)
+
+        // movimento do grupo
+        if (rng.nextFloat() < speed * 0.5f) {
             var nx = c.x
             var ny = c.y
-            if (rng.nextFloat() < gn[Genome.SENSE]) {
+            if (rng.nextFloat() < sense) {
                 var best = -1f
                 for (dy in -1..1) for (dx in -1..1) {
                     if (dx == 0 && dy == 0) continue
@@ -294,24 +302,25 @@ class World(val seed: Long) {
                 c.x = nx
                 c.y = ny
                 i = ny * W + nx
-                e -= 0.03f * (1f + gn[Genome.SIZE])
+                e -= 0.03f * (1f + size) * c.cells.size
                 if (terrain[i] == Terrain.LAND && milestones.add("land")) {
                     log("Uma criatura chegou à terra firme (espécie ${c.speciesId}).")
                 }
             }
         }
 
-        // reprodução: ou a célula se separa, ou o grupo cresce uma célula
+        // reprodução: ou o grupo cresce uma célula nova (genes copiados de uma célula
+        // existente, com mutação), ou se separa em um novo ser
         val cap = c.capacity
-        val threshold = cap * (0.5f + 0.45f * gn[Genome.REPRO])
+        val threshold = cap * (0.5f + 0.45f * avgGene(c, Genome.REPRO))
         if (e >= threshold) {
-            if (c.cells < MAX_CELLS && rng.nextFloat() < gn[Genome.CLUSTER]) {
-                c.cells++
+            if (c.cells.size < MAX_CELLS && rng.nextFloat() < avgGene(c, Genome.CLUSTER)) {
+                c.cells.add(c.cells[rng.nextInt(c.cells.size)].mutated(rng))
                 e *= 0.5f
-                if (c.cells == 2 && milestones.add("colony")) {
+                if (c.cells.size == 2 && milestones.add("colony")) {
                     log("Surgiu o primeiro grupo de células (espécie ${c.speciesId}).")
                 }
-                if (c.cells == MAX_CELLS && milestones.add("bigcolony")) {
+                if (c.cells.size == MAX_CELLS && milestones.add("bigcolony")) {
                     log("Um ser chegou a $MAX_CELLS células presas umas às outras.")
                 }
             } else if (creatures.size + newborns.size < MAX_POP) {
@@ -319,17 +328,17 @@ class World(val seed: Long) {
                 e = half
                 val cx = (c.x + rng.nextInt(3) - 1).coerceIn(0, W - 1)
                 val cy = (c.y + rng.nextInt(3) - 1).coerceIn(0, H - 1)
-                addCreature(cx, cy, c.genome.mutated(rng), half, c.speciesId)
+                val founder = c.cells[rng.nextInt(c.cells.size)].mutated(rng)
+                addCreature(cx, cy, founder, half, c.speciesId)
             }
         }
 
         // morte
-        val maxAge = 3000 + (3000f * gn[Genome.SIZE]).toInt()
+        val maxAge = 3000 + (3000f * size).toInt()
         if (e <= 0f || c.age > maxAge) {
             c.dead = true
             // o corpo volta para o ambiente como nutriente
-            val back = c.capacity * 0.05f
-            nutr[i] = min(1f, nutr[i] + back)
+            nutr[i] = min(1f, nutr[i] + cap * 0.05f)
         }
         c.energy = min(e, cap)
     }
@@ -404,8 +413,7 @@ class World(val seed: Long) {
             val j = JSONObject()
             j.put("id", c.id); j.put("x", c.x); j.put("y", c.y)
             j.put("e", c.energy.toDouble()); j.put("age", c.age); j.put("sp", c.speciesId)
-            j.put("g", c.genome.encode())
-            j.put("cells", c.cells)
+            j.put("g", c.cells.joinToString(";") { it.encode() })
             cs.put(j)
         }
         o.put("creatures", cs)
@@ -449,12 +457,12 @@ class World(val seed: Long) {
             val cs = o.getJSONArray("creatures")
             for (k in 0 until cs.length()) {
                 val j = cs.getJSONObject(k)
+                val cells = j.getString("g").split(";").map { Genome.decode(it) }.toMutableList()
                 w.creatures.add(
                     Creature(
-                        j.getInt("id"), j.getInt("x"), j.getInt("y"),
-                        Genome.decode(j.getString("g")), j.getDouble("e").toFloat(),
-                        j.getInt("age"), j.getInt("sp")
-                    ).also { it.cells = j.optInt("cells", 1) }
+                        j.getInt("id"), j.getInt("x"), j.getInt("y"), cells,
+                        j.getDouble("e").toFloat(), j.getInt("age"), j.getInt("sp")
+                    )
                 )
             }
             val ss = o.getJSONArray("species")

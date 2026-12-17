@@ -29,7 +29,7 @@ class WorldTest {
                 maxPop = maxOf(maxPop, w.population)
                 for (c in w.creatures) {
                     maxPhoto = maxOf(maxPhoto, c.genome.g[Genome.PHOTO])
-                    maxCells = maxOf(maxCells, c.cells)
+                    maxCells = maxOf(maxCells, c.cells.size)
                     if (w.terrain[c.y * W + c.x] == Terrain.LAND) onLand = true
                     assertTrue("energia inválida", !c.energy.isNaN())
                 }
